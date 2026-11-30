@@ -16,7 +16,7 @@ export class RestaurantService {
     };
   }
 
-  async create(data: { name: string; image: string; ownerId: string }) {
+  async create(data: { name: string; image: string; ownerId: string; phone?: string }) {
     const slug = generateSlug(data.name);
     const restaurant = await this.prisma.restaurant.create({
       data: { ...data, slug },
@@ -88,7 +88,7 @@ export class RestaurantService {
 
   async update(
     id: string,
-    data: { name?: string; image?: string; openTime?: string; closeTime?: string },
+    data: { name?: string; image?: string; openTime?: string; closeTime?: string; phone?: string },
   ) {
     const existing = await this.prisma.restaurant.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Restaurant not found');

@@ -6,7 +6,11 @@ import { CreateOrderDto } from './dto/create-order.dto';
 import { CreateTaxiOrderDto } from './dto/create-taxi-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { generateOrderReference } from '../utils/generate-reference';
-import { NotificationsService, COURIER_NEW_ORDER_SOUND } from '../notifications/notifications.service';
+import {
+  NotificationsService,
+  COURIER_NEW_ORDER_SOUND,
+  RESTAURANT_NEW_ORDER_SOUND,
+} from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
 
 @Injectable()
@@ -18,14 +22,18 @@ export class OrderService {
   ) {}
 
   async create(userId: string, createOrderDto: CreateOrderDto) {
-    const { items, deliveryAddress, comment, deliveryLat, deliveryLng } = createOrderDto;
+    const { items, comment, pickup } = createOrderDto;
+    const isPickup = pickup === true;
+    const deliveryAddress = isPickup ? undefined : createOrderDto.deliveryAddress;
+    const deliveryLat = isPickup ? undefined : createOrderDto.deliveryLat;
+    const deliveryLng = isPickup ? undefined : createOrderDto.deliveryLng;
 
     if (!items || items.length === 0) {
       throw new BadRequestException('Order must contain at least one item');
     }
 
     const settings = await this.settingsService.get();
-    const deliveryFee = settings.deliveryFee;
+    const deliveryFee = isPickup ? 0 : settings.deliveryFee;
     const serviceFee = settings.serviceFee;
 
     const productIds = items.map(item => item.productId);
@@ -73,6 +81,7 @@ export class OrderService {
       return prisma.order.create({
         data: {
           reference,
+          type: isPickup ? 'PICKUP' : 'FOOD',
           total,
           deliveryFee,
           serviceFee,
@@ -96,27 +105,29 @@ export class OrderService {
         notifiedOwners.add(owner.id);
         await this.notificationsService.sendPushNotification(
           owner.pushToken,
-          '🍕 Новый заказ!',
-          `Поступил новый заказ на сумму ${total} ₸`,
+          isPickup ? '🏃 Новый заказ — самовывоз!' : '🍕 Новый заказ!',
+          `Поступил новый заказ на сумму ${total} ₽`,
           { orderId: order.id },
+          RESTAURANT_NEW_ORDER_SOUND,
         );
       }
     }
 
-    // Уведомляем всех курьеров о новом заказе
-    const couriers = await this.prisma.user.findMany({
-      where: { role: 'COURIER', pushToken: { not: null } },
-      select: { pushToken: true },
-    });
-    const courierTokens = couriers.map(c => c.pushToken!);
-    if (courierTokens.length > 0) {
-      await this.notificationsService.sendToMany(
-        courierTokens,
-        '🛍️ Новый заказ!',
-        `Поступил новый заказ #${reference}`,
-        { orderId: order.id },
-        COURIER_NEW_ORDER_SOUND,
-      );
+    if (!isPickup) {
+      const couriers = await this.prisma.user.findMany({
+        where: { role: 'COURIER', pushToken: { not: null } },
+        select: { pushToken: true },
+      });
+      const courierTokens = couriers.map(c => c.pushToken!);
+      if (courierTokens.length > 0) {
+        await this.notificationsService.sendToMany(
+          courierTokens,
+          '🛍️ Новый заказ!',
+          `Поступил новый заказ #${reference}`,
+          { orderId: order.id },
+          COURIER_NEW_ORDER_SOUND,
+        );
+      }
     }
 
     return { ...this.formatOrderResponse(order), subtotal, deliveryFee, serviceFee };
@@ -217,7 +228,8 @@ export class OrderService {
       throw new ForbiddenException('Only admin can update order details without status change');
     }
 
-    this.validateStatusTransition(order.status, updateOrderDto.status);
+    this.validateStatusTransition(order.status, updateOrderDto.status, order.type);
+    const isPickup = order.type === 'PICKUP';
 
     const updatedOrder = await this.prisma.order.update({
       where: { id },
@@ -241,10 +253,12 @@ export class OrderService {
         );
       }
       // Курьерам
-      const couriers = await this.prisma.user.findMany({
-        where: { role: 'COURIER', pushToken: { not: null } },
-        select: { pushToken: true },
-      });
+      const couriers = isPickup
+        ? []
+        : await this.prisma.user.findMany({
+            where: { role: 'COURIER', pushToken: { not: null } },
+            select: { pushToken: true },
+          });
       const tokens = couriers.map(c => c.pushToken!);
       if (tokens.length > 0) {
         await this.notificationsService.sendToMany(
@@ -256,7 +270,18 @@ export class OrderService {
       }
     }
 
-    if (updateOrderDto.status === 'READY') {
+    if (updateOrderDto.status === 'READY' && isPickup) {
+      if (updatedOrder.user?.pushToken) {
+        await this.notificationsService.sendPushNotification(
+          updatedOrder.user.pushToken,
+          '🍕 Заказ готов!',
+          'Ваш заказ готов — можно забирать в ресторане',
+          { orderId: id },
+        );
+      }
+    }
+
+    if (updateOrderDto.status === 'READY' && !isPickup) {
       // Клиенту
       if (updatedOrder.user?.pushToken) {
         await this.notificationsService.sendPushNotification(
@@ -313,7 +338,7 @@ export class OrderService {
     } else {
       // Курьер: ещё не взятые активные заказы + свои (в пути, доставленные, отменённые)
       where.OR = [
-        { courierId: null, status: { in: ['PENDING', 'ACCEPTED', 'READY'] } },
+        { courierId: null, type: { not: 'PICKUP' }, status: { in: ['PENDING', 'ACCEPTED', 'READY'] } },
         { courierId: actor.id },
       ];
     }
@@ -361,6 +386,7 @@ export class OrderService {
       },
       orderBy: { createdAt: 'desc' },
     });
+    await this.attachProductsToOrderItems(orders);
     return orders.map(order => this.formatOrderResponse(order));
   }
 
@@ -381,7 +407,7 @@ export class OrderService {
     if (order.status === 'DELIVERED') throw new BadRequestException('Доставленный заказ нельзя отменить');
     if (order.status === 'CANCELLED') throw new BadRequestException('Заказ уже отменён');
     await this.assertCanUpdateOrderStatus(actor, order, 'CANCELLED');
-    this.validateStatusTransition(order.status, 'CANCELLED');
+    this.validateStatusTransition(order.status, 'CANCELLED', order.type);
 
     // Статус мог смениться после проверки (ресторан принял, курьер взял) — отменяем только если он прежний
     const { count } = await this.prisma.order.updateMany({
@@ -444,12 +470,12 @@ export class OrderService {
     };
   }
 
-  private validateStatusTransition(currentStatus: string, newStatus?: string) {
+  private validateStatusTransition(currentStatus: string, newStatus?: string, orderType?: string) {
     if (!newStatus || currentStatus === newStatus) return;
     const validTransitions: Record<string, string[]> = {
       PENDING: ['ACCEPTED', 'CANCELLED'],
       ACCEPTED: ['READY', 'CANCELLED'],
-      READY: ['DELIVERING', 'CANCELLED'],
+      READY: orderType === 'PICKUP' ? ['DELIVERED', 'CANCELLED'] : ['DELIVERING', 'CANCELLED'],
       DELIVERING: ['DELIVERED', 'CANCELLED'],
       DELIVERED: [],
       CANCELLED: [],
@@ -465,6 +491,9 @@ export class OrderService {
       include: { user: { select: { pushToken: true } } },
     });
     if (!order) throw new NotFoundException('Order not found');
+    if (order.type === 'PICKUP') {
+      throw new BadRequestException('Это заказ на самовывоз, курьер не нужен');
+    }
     const isTaxi = order.type === 'TAXI';
     // Еду можно взять сразу после принятия рестораном; статус DELIVERING ставит pickupOrder
     const acceptableStatuses = isTaxi ? ['READY'] : ['ACCEPTED', 'READY'];
@@ -595,7 +624,7 @@ export class OrderService {
       select: {
         id: true,
         restaurantId: true,
-        restaurant: { select: { id: true, name: true } },
+        restaurant: { select: this.restaurantSummarySelect() },
       },
     });
     const byId = new Map(products.map(product => [product.id, product]));
@@ -626,12 +655,21 @@ export class OrderService {
           product: {
             select: {
               restaurantId: true,
-              restaurant: { select: { id: true, name: true } },
+              restaurant: { select: this.restaurantSummarySelect() },
             },
           },
         },
       },
     };
+  }
+
+  private restaurantSummarySelect() {
+    return {
+      id: true,
+      name: true,
+      phone: true,
+      owner: { select: { phone: true } },
+    } as const;
   }
 
   private async getOrderForAccessCheck(id: string) {
@@ -705,7 +743,9 @@ export class OrderService {
       if (!owns) {
         throw new ForbiddenException('You cannot manage this order');
       }
-      const allowed = ['ACCEPTED', 'READY', 'CANCELLED'];
+      const allowed = order.type === 'PICKUP'
+        ? ['ACCEPTED', 'READY', 'DELIVERED', 'CANCELLED']
+        : ['ACCEPTED', 'READY', 'CANCELLED'];
       if (!allowed.includes(newStatus)) {
         throw new ForbiddenException('Restaurant can only accept, mark ready, or cancel orders');
       }
@@ -731,12 +771,16 @@ export class OrderService {
 
   private formatOrderResponse(order: any) {
     const { user, items, ...rest } = order;
-    const restaurantsMap = new Map<string, { id: string; name: string }>();
+    const restaurantsMap = new Map<string, { id: string; name: string; phone: string | null }>();
 
     const formattedItems = (items ?? []).map((item: any) => {
       const restaurant = item.product?.restaurant;
       if (restaurant) {
-        restaurantsMap.set(restaurant.id, { id: restaurant.id, name: restaurant.name });
+        restaurantsMap.set(restaurant.id, {
+          id: restaurant.id,
+          name: restaurant.name,
+          phone: restaurant.phone || restaurant.owner?.phone || null,
+        });
       }
       const { product, ...itemRest } = item;
       return {

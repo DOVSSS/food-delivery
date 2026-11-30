@@ -1,4 +1,4 @@
-import { IsString, IsNotEmpty, IsUrl } from 'class-validator';
+import { IsString, IsNotEmpty, IsOptional, MaxLength } from 'class-validator';
 
 export class CreateRestaurantDto {
   @IsString()
@@ -12,4 +12,9 @@ export class CreateRestaurantDto {
   @IsString()
   @IsNotEmpty()
   image: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  phone?: string;
 }

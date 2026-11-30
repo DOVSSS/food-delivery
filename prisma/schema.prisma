@@ -47,6 +47,7 @@ model Restaurant {
   name  String @unique
   slug  String @unique
   image String
+  phone String @default("")
 
   openTime  String? @map("open_time")
   closeTime String? @map("close_time")

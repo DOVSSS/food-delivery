@@ -11,6 +11,12 @@ export const COURIER_NEW_ORDER_SOUND: PushSound = {
   sound: 'new_order.wav',
 };
 
+// Канал и звук создаются в restaurant-app (utils/notifications.ts, assets/sounds/restaurant_bell.wav)
+export const RESTAURANT_NEW_ORDER_SOUND: PushSound = {
+  channelId: 'restaurant-new-orders',
+  sound: 'restaurant_bell.wav',
+};
+
 const DEFAULT_SOUND: PushSound = { channelId: 'orders', sound: 'default' };
 
 @Injectable()

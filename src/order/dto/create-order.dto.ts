@@ -1,5 +1,5 @@
 // src/order/dto/create-order.dto.ts
-import { IsArray, IsNotEmpty, IsOptional, IsString, Min, Max, ValidateNested, IsInt, IsPositive, IsNumber } from 'class-validator';
+import { IsArray, IsBoolean, IsNotEmpty, IsOptional, IsString, Min, Max, ValidateNested, IsInt, IsPositive, IsNumber } from 'class-validator';
 import { Type } from 'class-transformer';
 
 export class OrderItemDto {
@@ -38,4 +38,9 @@ export class CreateOrderDto {
   @Min(-180)
   @Max(180)
   deliveryLng?: number;
+
+  /** Клиент заберёт заказ сам: доставка 0, курьеры заказ не видят. */
+  @IsOptional()
+  @IsBoolean()
+  pickup?: boolean;
 }
