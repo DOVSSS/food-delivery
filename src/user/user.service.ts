@@ -22,7 +22,7 @@ export class UserService {
     // Хеширование пароля с помощью argon2
     const hashedPassword = await argon2.hash(createUserDto.password);
 
-    return this.prisma.user.create({
+    const user = await this.prisma.user.create({
       data: {
         email: createUserDto.email,
         password: hashedPassword,
@@ -31,11 +31,17 @@ export class UserService {
         phone: createUserDto.phone || '',
       },
     });
+    return this.withoutSecrets(user);
   }
 
   async update(id: string, updateUserDto: UpdateUserDto) {
     // Проверяем существует ли пользователь
-    await this.findById(id);
+    const current = await this.findById(id);
+
+    delete (updateUserDto as { phoneVerified?: unknown }).phoneVerified;
+    const digits = (p: string) => p.replace(/\D/g, '').slice(-10);
+    const phoneChanged =
+      updateUserDto.phone !== undefined && digits(updateUserDto.phone) !== digits(current.phone);
 
     // Если есть новый email, проверяем уникальность
     if (updateUserDto.email) {
@@ -62,6 +68,7 @@ export class UserService {
       data: {
         ...updateUserDto,
         password: hashedPassword,
+        ...(phoneChanged ? { phoneVerified: false } : {}),
       },
       select: {
         id: true,
@@ -113,7 +120,7 @@ export class UserService {
       throw new NotFoundException(`User with ID ${id} not found`);
     }
 
-    return user;
+    return this.withoutSecrets(user);
   }
 
   async findByEmail(email: string) {
@@ -125,7 +132,7 @@ export class UserService {
       throw new NotFoundException(`User with email ${email} not found`);
     }
 
-    return user;
+    return this.withoutSecrets(user);
   }
 
   async findByName(name: string) {
@@ -137,15 +144,21 @@ export class UserService {
       throw new NotFoundException(`User with name ${name} not found`);
     }
 
-    return user;
+    return this.withoutSecrets(user);
   }
 
   async delete(id: string) {
     await this.findById(id);
     
-    return this.prisma.user.delete({
+    const user = await this.prisma.user.delete({
       where: { id },
     });
+    return this.withoutSecrets(user);
+  }
+
+  private withoutSecrets<T extends { password?: string; pushToken?: string | null }>(user: T) {
+    const { password: _password, pushToken: _pushToken, ...safe } = user;
+    return safe;
   }
 
   async savePushToken(userId: string, token: string) {

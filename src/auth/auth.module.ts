@@ -6,10 +6,11 @@ import { JwtStrategy } from './jwt.staregy';
 import { JwtModule } from '@nestjs/jwt';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { getJwtConfig } from '../config/jwt.config';
+import { SmsService } from './sms.service';
 
 @Module({
   controllers: [AuthController],
-  providers: [AuthService,PrismaService,JwtStrategy],
+  providers: [AuthService,PrismaService,JwtStrategy,SmsService],
   imports:[
     ConfigModule,
     JwtModule.registerAsync({

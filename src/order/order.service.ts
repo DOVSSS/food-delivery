@@ -97,6 +97,13 @@ export class OrderService {
       });
     });
 
+    if (deliveryAddress?.trim()) {
+      await this.prisma.user.updateMany({
+        where: { id: userId, address: '' },
+        data: { address: deliveryAddress.trim() },
+      });
+    }
+
     // Уведомляем ресторан
     const notifiedOwners = new Set<string>();
     for (const product of products) {

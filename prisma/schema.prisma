@@ -23,9 +23,10 @@ model User {
   password   String
   name       String
   avatarPath String  @default("/uploads/default-avatar.png") @map("avatar_path")
-  phone      String  @default("")
-  address    String  @default("")
-  pushToken  String? @map("push_token")
+  phone         String  @default("")
+  phoneVerified Boolean @default(false) @map("phone_verified")
+  address       String  @default("")
+  pushToken     String? @map("push_token")
   role       Role    @default(USER)
 
   orders                  Order[]                @relation("CustomerOrders")
@@ -37,6 +38,22 @@ model User {
   @@index([email])
   @@index([name])
   @@map("users")
+}
+
+model PhoneCode {
+  id        String    @id @default(cuid())
+  createdAt DateTime  @default(now()) @map("created_at")
+  phone     String
+  codeHash  String    @map("code_hash")
+  checkId   String?   @map("check_id")
+  ip        String    @default("")
+  attempts  Int       @default(0)
+  expiresAt DateTime  @map("expires_at")
+  usedAt    DateTime? @map("used_at")
+
+  @@index([phone, createdAt])
+  @@index([ip, createdAt])
+  @@map("phone_codes")
 }
 
 model Restaurant {
