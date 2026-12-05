@@ -184,6 +184,8 @@ model Settings {
   deliveryFee  Int @default(150) @map("delivery_fee")
   serviceFee   Int @default(50) @map("service_fee")
   taxiFee      Int @default(200) @map("taxi_fee")
+  taxiOpenTime  String? @map("taxi_open_time")
+  taxiCloseTime String? @map("taxi_close_time")
 
   @@map("settings")
 }

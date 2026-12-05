@@ -159,6 +159,15 @@ export class OrderService {
    * Price is settings.taxiFee only — food deliveryFee and serviceFee do not apply.
    */
   async createTaxi(userId: string, dto: CreateTaxiOrderDto) {
+    const settings = await this.settingsService.get();
+    if (!settings.taxiIsOpen) {
+      const schedule =
+        settings.taxiOpenTime && settings.taxiCloseTime
+          ? `Такси работает с ${settings.taxiOpenTime} до ${settings.taxiCloseTime} (МСК).`
+          : 'Сейчас такси недоступно.';
+      throw new BadRequestException(schedule);
+    }
+
     const {
       deliveryAddress,
       destinationAddress,
@@ -176,7 +185,6 @@ export class OrderService {
       throw new BadRequestException('Destination address is required');
     }
 
-    const settings = await this.settingsService.get();
     const deliveryFee = settings.taxiFee;
     const serviceFee = 0;
     const total = deliveryFee;
