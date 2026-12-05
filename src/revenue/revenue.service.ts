@@ -6,11 +6,13 @@ import {
 import { PrismaService } from '../prisma.service';
 import { Role } from '@prisma/client';
 
+const SELF_SERVICE_TYPES = ['PICKUP', 'DINE_IN'] as const;
+
 @Injectable()
 export class RevenueService {
   constructor(private prisma: PrismaService) {}
 
-  private unsettledWhere(courierId: string) {
+  private unsettledCourierWhere(courierId: string) {
     return {
       courierId,
       status: 'DELIVERED',
@@ -21,7 +23,7 @@ export class RevenueService {
 
   async getCourierOwed(courierId: string) {
     const agg = await this.prisma.order.aggregate({
-      where: this.unsettledWhere(courierId),
+      where: this.unsettledCourierWhere(courierId),
       _sum: { serviceFee: true },
       _count: { _all: true },
     });
@@ -32,8 +34,35 @@ export class RevenueService {
     };
   }
 
+  private async getUnsettledSelfServiceOrders() {
+    return this.prisma.order.findMany({
+      where: {
+        type: { in: [...SELF_SERVICE_TYPES] },
+        status: 'DELIVERED',
+        serviceFee: { gt: 0 },
+        serviceFeeSettlementId: null,
+      },
+      select: {
+        id: true,
+        serviceFee: true,
+        items: {
+          select: {
+            product: { select: { restaurantId: true } },
+          },
+        },
+      },
+    });
+  }
+
+  private restaurantIdFromOrder(
+    order: { items: { product: { restaurantId: string } }[] },
+  ): string | null {
+    const id = order.items[0]?.product?.restaurantId;
+    return id ?? null;
+  }
+
   async getDebts() {
-    const groups = await this.prisma.order.groupBy({
+    const courierGroups = await this.prisma.order.groupBy({
       by: ['courierId'],
       where: {
         status: 'DELIVERED',
@@ -45,34 +74,75 @@ export class RevenueService {
       _count: { _all: true },
     });
 
-    const courierIds = groups
+    const courierIds = courierGroups
       .map((g) => g.courierId)
       .filter((id): id is string => !!id);
 
-    if (courierIds.length === 0) {
-      return [];
-    }
-
-    const couriers = await this.prisma.user.findMany({
-      where: { id: { in: courierIds } },
-      select: { id: true, name: true, email: true },
-    });
+    const couriers =
+      courierIds.length === 0
+        ? []
+        : await this.prisma.user.findMany({
+            where: { id: { in: courierIds } },
+            select: { id: true, name: true, email: true },
+          });
     const courierMap = new Map(couriers.map((c) => [c.id, c]));
 
-    return groups
+    const courierDebts = courierGroups
       .filter((g) => g.courierId)
       .map((g) => {
         const courier = courierMap.get(g.courierId!);
         return {
-          courierId: g.courierId!,
+          kind: 'courier' as const,
+          id: g.courierId!,
           name: courier?.name ?? '—',
           email: courier?.email ?? '',
           owed: g._sum.serviceFee ?? 0,
           orderCount: g._count._all,
         };
       })
-      .filter((d) => d.owed > 0)
-      .sort((a, b) => b.owed - a.owed);
+      .filter((d) => d.owed > 0);
+
+    const selfServiceOrders = await this.getUnsettledSelfServiceOrders();
+    const restaurantAgg = new Map<
+      string,
+      { owed: number; orderCount: number }
+    >();
+    for (const order of selfServiceOrders) {
+      const restaurantId = this.restaurantIdFromOrder(order);
+      if (!restaurantId) continue;
+      const prev = restaurantAgg.get(restaurantId) ?? { owed: 0, orderCount: 0 };
+      restaurantAgg.set(restaurantId, {
+        owed: prev.owed + order.serviceFee,
+        orderCount: prev.orderCount + 1,
+      });
+    }
+
+    const restaurantIds = [...restaurantAgg.keys()];
+    const restaurants =
+      restaurantIds.length === 0
+        ? []
+        : await this.prisma.restaurant.findMany({
+            where: { id: { in: restaurantIds } },
+            select: { id: true, name: true },
+          });
+    const restaurantMap = new Map(restaurants.map((r) => [r.id, r]));
+
+    const restaurantDebts = restaurantIds
+      .map((id) => {
+        const agg = restaurantAgg.get(id)!;
+        const restaurant = restaurantMap.get(id);
+        return {
+          kind: 'restaurant' as const,
+          id,
+          name: restaurant?.name ?? '—',
+          email: '',
+          owed: agg.owed,
+          orderCount: agg.orderCount,
+        };
+      })
+      .filter((d) => d.owed > 0);
+
+    return [...courierDebts, ...restaurantDebts].sort((a, b) => b.owed - a.owed);
   }
 
   async settle(courierId: string, confirmedById: string) {
@@ -86,7 +156,7 @@ export class RevenueService {
 
     return this.prisma.$transaction(async (tx) => {
       const orders = await tx.order.findMany({
-        where: this.unsettledWhere(courierId),
+        where: this.unsettledCourierWhere(courierId),
         select: { id: true, serviceFee: true },
       });
 
@@ -126,6 +196,64 @@ export class RevenueService {
     });
   }
 
+  async settleRestaurant(restaurantId: string, confirmedById: string) {
+    const restaurant = await this.prisma.restaurant.findUnique({
+      where: { id: restaurantId },
+      select: { id: true, name: true },
+    });
+    if (!restaurant) {
+      throw new NotFoundException('Ресторан не найден');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const candidates = await tx.order.findMany({
+        where: {
+          type: { in: [...SELF_SERVICE_TYPES] },
+          status: 'DELIVERED',
+          serviceFee: { gt: 0 },
+          serviceFeeSettlementId: null,
+          items: { some: { product: { restaurantId } } },
+        },
+        select: { id: true, serviceFee: true },
+      });
+
+      const amount = candidates.reduce((sum, o) => sum + o.serviceFee, 0);
+      if (amount <= 0) {
+        throw new BadRequestException('Нет несданного сервисного сбора');
+      }
+
+      const settlement = await tx.serviceFeeSettlement.create({
+        data: {
+          amount,
+          courierName: restaurant.name,
+          restaurantId,
+          restaurantName: restaurant.name,
+          confirmedById,
+        },
+      });
+
+      const linked = await tx.order.updateMany({
+        where: {
+          id: { in: candidates.map((o) => o.id) },
+          serviceFeeSettlementId: null,
+        },
+        data: { serviceFeeSettlementId: settlement.id },
+      });
+      if (linked.count !== candidates.length) {
+        throw new BadRequestException('Сдача уже подтверждена, обновите страницу');
+      }
+
+      return {
+        id: settlement.id,
+        amount: settlement.amount,
+        restaurantId,
+        restaurantName: restaurant.name,
+        createdAt: settlement.createdAt,
+        orderCount: candidates.length,
+      };
+    });
+  }
+
   private parseInstant(value: string | undefined, label: string) {
     if (!value) return undefined;
     const date = new Date(value);
@@ -145,21 +273,31 @@ export class RevenueService {
       orderBy: { createdAt: 'desc' },
       include: {
         courier: { select: { email: true } },
+        restaurant: { select: { name: true } },
         _count: { select: { orders: true } },
       },
     });
 
     return {
       totalRevenue: settlements.reduce((sum, s) => sum + s.amount, 0),
-      settlements: settlements.map((s) => ({
-        id: s.id,
-        amount: s.amount,
-        createdAt: s.createdAt,
-        courierId: s.courierId,
-        courierName: s.courierName,
-        courierEmail: s.courier?.email ?? '',
-        orderCount: s._count.orders,
-      })),
+      settlements: settlements.map((s) => {
+        const isRestaurant = !!s.restaurantId;
+        const displayName =
+          s.restaurantName ?? s.restaurant?.name ?? s.courierName;
+        return {
+          id: s.id,
+          amount: s.amount,
+          createdAt: s.createdAt,
+          kind: isRestaurant ? ('restaurant' as const) : ('courier' as const),
+          courierId: s.courierId,
+          courierName: isRestaurant ? null : s.courierName,
+          courierEmail: isRestaurant ? '' : s.courier?.email ?? '',
+          restaurantId: s.restaurantId,
+          restaurantName: isRestaurant ? displayName : null,
+          displayName,
+          orderCount: s._count.orders,
+        };
+      }),
     };
   }
 }

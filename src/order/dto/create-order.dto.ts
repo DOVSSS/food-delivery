@@ -43,4 +43,9 @@ export class CreateOrderDto {
   @IsOptional()
   @IsBoolean()
   pickup?: boolean;
+
+  /** Заказ в зал ресторана: как самовывоз — без доставки и курьера. */
+  @IsOptional()
+  @IsBoolean()
+  dineIn?: boolean;
 }

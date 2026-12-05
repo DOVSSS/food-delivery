@@ -38,6 +38,13 @@ export class RevenueController {
     return this.revenueService.settle(courierId, req.user.id);
   }
 
+  @Post('settle-restaurant/:restaurantId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(Role.ADMIN)
+  settleRestaurant(@Param('restaurantId') restaurantId: string, @Request() req) {
+    return this.revenueService.settleRestaurant(restaurantId, req.user.id);
+  }
+
   @Get()
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.ADMIN)

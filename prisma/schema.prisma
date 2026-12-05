@@ -72,7 +72,8 @@ model Restaurant {
   ownerId String?
   owner   User?   @relation(fields: [ownerId], references: [id])
 
-  products Product[]
+  products                Product[]
+  serviceFeeSettlements   ServiceFeeSettlement[] @relation("RestaurantSettlements")
 
   @@map("restaurant")
 }
@@ -197,12 +198,17 @@ model ServiceFeeSettlement {
   courierId String? @map("courier_id")
   courier   User?   @relation("CourierSettlements", fields: [courierId], references: [id], onDelete: SetNull)
 
+  restaurantId   String?     @map("restaurant_id")
+  restaurant     Restaurant? @relation("RestaurantSettlements", fields: [restaurantId], references: [id], onDelete: SetNull)
+  restaurantName String?     @map("restaurant_name")
+
   confirmedById String? @map("confirmed_by_id")
   confirmedBy   User?   @relation("ConfirmedSettlements", fields: [confirmedById], references: [id], onDelete: SetNull)
 
   orders Order[]
 
   @@index([courierId])
+  @@index([restaurantId])
   @@index([createdAt])
   @@map("service_fee_settlements")
 }

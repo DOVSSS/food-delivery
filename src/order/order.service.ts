@@ -21,19 +21,28 @@ export class OrderService {
     private settingsService: SettingsService,
   ) {}
 
+  private isSelfServiceOrderType(type?: string | null) {
+    return type === 'PICKUP' || type === 'DINE_IN';
+  }
+
   async create(userId: string, createOrderDto: CreateOrderDto) {
-    const { items, comment, pickup } = createOrderDto;
+    const { items, comment, pickup, dineIn } = createOrderDto;
+    if (pickup && dineIn) {
+      throw new BadRequestException('Укажите один способ получения заказа');
+    }
+    const isDineIn = dineIn === true;
     const isPickup = pickup === true;
-    const deliveryAddress = isPickup ? undefined : createOrderDto.deliveryAddress;
-    const deliveryLat = isPickup ? undefined : createOrderDto.deliveryLat;
-    const deliveryLng = isPickup ? undefined : createOrderDto.deliveryLng;
+    const isSelfService = isPickup || isDineIn;
+    const deliveryAddress = isSelfService ? undefined : createOrderDto.deliveryAddress;
+    const deliveryLat = isSelfService ? undefined : createOrderDto.deliveryLat;
+    const deliveryLng = isSelfService ? undefined : createOrderDto.deliveryLng;
 
     if (!items || items.length === 0) {
       throw new BadRequestException('Order must contain at least one item');
     }
 
     const settings = await this.settingsService.get();
-    const deliveryFee = isPickup ? 0 : settings.deliveryFee;
+    const deliveryFee = isSelfService ? 0 : settings.deliveryFee;
     const serviceFee = settings.serviceFee;
 
     const productIds = items.map(item => item.productId);
@@ -81,7 +90,7 @@ export class OrderService {
       return prisma.order.create({
         data: {
           reference,
-          type: isPickup ? 'PICKUP' : 'FOOD',
+          type: isDineIn ? 'DINE_IN' : isPickup ? 'PICKUP' : 'FOOD',
           total,
           deliveryFee,
           serviceFee,
@@ -110,9 +119,14 @@ export class OrderService {
       const owner = product.restaurant?.owner;
       if (owner?.pushToken && !notifiedOwners.has(owner.id)) {
         notifiedOwners.add(owner.id);
+        const newOrderTitle = isDineIn
+          ? '🍽️ Новый заказ — в зал!'
+          : isPickup
+            ? '🏃 Новый заказ — самовывоз!'
+            : '🍕 Новый заказ!';
         await this.notificationsService.sendPushNotification(
           owner.pushToken,
-          isPickup ? '🏃 Новый заказ — самовывоз!' : '🍕 Новый заказ!',
+          newOrderTitle,
           `Поступил новый заказ на сумму ${total} ₽`,
           { orderId: order.id },
           RESTAURANT_NEW_ORDER_SOUND,
@@ -120,7 +134,7 @@ export class OrderService {
       }
     }
 
-    if (!isPickup) {
+    if (!isSelfService) {
       const couriers = await this.prisma.user.findMany({
         where: { role: 'COURIER', pushToken: { not: null } },
         select: { pushToken: true },
@@ -236,7 +250,7 @@ export class OrderService {
     }
 
     this.validateStatusTransition(order.status, updateOrderDto.status, order.type);
-    const isPickup = order.type === 'PICKUP';
+    const isSelfService = this.isSelfServiceOrderType(order.type);
 
     const updatedOrder = await this.prisma.order.update({
       where: { id },
@@ -260,7 +274,7 @@ export class OrderService {
         );
       }
       // Курьерам
-      const couriers = isPickup
+      const couriers = isSelfService
         ? []
         : await this.prisma.user.findMany({
             where: { role: 'COURIER', pushToken: { not: null } },
@@ -277,18 +291,22 @@ export class OrderService {
       }
     }
 
-    if (updateOrderDto.status === 'READY' && isPickup) {
+    if (updateOrderDto.status === 'READY' && isSelfService) {
       if (updatedOrder.user?.pushToken) {
+        const readyBody =
+          order.type === 'DINE_IN'
+            ? 'Ваш заказ готов — подадим в зал'
+            : 'Ваш заказ готов — можно забирать в ресторане';
         await this.notificationsService.sendPushNotification(
           updatedOrder.user.pushToken,
           '🍕 Заказ готов!',
-          'Ваш заказ готов — можно забирать в ресторане',
+          readyBody,
           { orderId: id },
         );
       }
     }
 
-    if (updateOrderDto.status === 'READY' && !isPickup) {
+    if (updateOrderDto.status === 'READY' && !isSelfService) {
       // Клиенту
       if (updatedOrder.user?.pushToken) {
         await this.notificationsService.sendPushNotification(
@@ -345,7 +363,11 @@ export class OrderService {
     } else {
       // Курьер: ещё не взятые активные заказы + свои (в пути, доставленные, отменённые)
       where.OR = [
-        { courierId: null, type: { not: 'PICKUP' }, status: { in: ['PENDING', 'ACCEPTED', 'READY'] } },
+        {
+          courierId: null,
+          type: { notIn: ['PICKUP', 'DINE_IN'] },
+          status: { in: ['PENDING', 'ACCEPTED', 'READY'] },
+        },
         { courierId: actor.id },
       ];
     }
@@ -482,7 +504,9 @@ export class OrderService {
     const validTransitions: Record<string, string[]> = {
       PENDING: ['ACCEPTED', 'CANCELLED'],
       ACCEPTED: ['READY', 'CANCELLED'],
-      READY: orderType === 'PICKUP' ? ['DELIVERED', 'CANCELLED'] : ['DELIVERING', 'CANCELLED'],
+      READY: this.isSelfServiceOrderType(orderType)
+        ? ['DELIVERED', 'CANCELLED']
+        : ['DELIVERING', 'CANCELLED'],
       DELIVERING: ['DELIVERED', 'CANCELLED'],
       DELIVERED: [],
       CANCELLED: [],
@@ -498,8 +522,8 @@ export class OrderService {
       include: { user: { select: { pushToken: true } } },
     });
     if (!order) throw new NotFoundException('Order not found');
-    if (order.type === 'PICKUP') {
-      throw new BadRequestException('Это заказ на самовывоз, курьер не нужен');
+    if (this.isSelfServiceOrderType(order.type)) {
+      throw new BadRequestException('Курьер не нужен для этого типа заказа');
     }
     const isTaxi = order.type === 'TAXI';
     // Еду можно взять сразу после принятия рестораном; статус DELIVERING ставит pickupOrder
@@ -750,7 +774,7 @@ export class OrderService {
       if (!owns) {
         throw new ForbiddenException('You cannot manage this order');
       }
-      const allowed = order.type === 'PICKUP'
+      const allowed = this.isSelfServiceOrderType(order.type)
         ? ['ACCEPTED', 'READY', 'DELIVERED', 'CANCELLED']
         : ['ACCEPTED', 'READY', 'CANCELLED'];
       if (!allowed.includes(newStatus)) {
