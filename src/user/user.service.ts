@@ -29,6 +29,7 @@ export class UserService {
         name: createUserDto.name,
         avatarPath: createUserDto.avatarPath || '/uploads/default-avatar.png',
         phone: createUserDto.phone || '',
+        ...(createUserDto.role ? { role: createUserDto.role } : {}),
       },
     });
     return this.withoutSecrets(user);
