@@ -66,4 +66,58 @@ export class NotificationsService {
       pushTokens.map(token => this.sendPushNotification(token, title, body, data, pushSound))
     );
   }
+
+  /** Массовая рассылка батчами по 100 (лимит Expo Push API). */
+  async sendBroadcastToTokens(
+    pushTokens: string[],
+    title: string,
+    body: string,
+    pushSound: PushSound = DEFAULT_SOUND,
+  ): Promise<{ attempted: number; errors: number }> {
+    const unique = [...new Set(pushTokens.filter(Boolean))];
+    if (unique.length === 0) {
+      return { attempted: 0, errors: 0 };
+    }
+
+    const chunkSize = 100;
+    let errors = 0;
+
+    for (let i = 0; i < unique.length; i += chunkSize) {
+      const chunk = unique.slice(i, i + chunkSize);
+      const messages = chunk.map(to => ({
+        to,
+        sound: pushSound.sound,
+        title,
+        body,
+        data: { type: 'broadcast' },
+        channelId: pushSound.channelId,
+        priority: 'high' as const,
+      }));
+
+      try {
+        const response = await fetch('https://exp.host/--/api/v2/push/send', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(messages),
+        });
+
+        const result = await response.json();
+        if (Array.isArray(result.data)) {
+          errors += result.data.filter(
+            (ticket: { status?: string }) => ticket.status === 'error',
+          ).length;
+        } else if (!response.ok) {
+          errors += chunk.length;
+        }
+      } catch (error) {
+        errors += chunk.length;
+        this.logger.error(`Broadcast chunk failed: ${error}`);
+      }
+    }
+
+    return { attempted: unique.length, errors };
+  }
 }
