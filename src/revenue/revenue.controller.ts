@@ -19,8 +19,11 @@ export class RevenueController {
 
   @Get('my-owed')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(Role.COURIER)
+  @Roles(Role.COURIER, Role.RESTAURANT)
   myOwed(@Request() req) {
+    if (req.user.role === Role.RESTAURANT) {
+      return this.revenueService.getRestaurantOwed(req.user.id);
+    }
     return this.revenueService.getCourierOwed(req.user.id);
   }
 

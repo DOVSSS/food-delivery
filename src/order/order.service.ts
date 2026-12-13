@@ -281,11 +281,15 @@ export class OrderService {
           { orderId: id },
         );
       }
-      // Курьерам
+      // Назначенному курьеру, иначе всем курьерам
       const couriers = isSelfService
         ? []
         : await this.prisma.user.findMany({
-            where: { role: 'COURIER', pushToken: { not: null } },
+            where: {
+              role: 'COURIER',
+              pushToken: { not: null },
+              ...(order.courierId ? { id: order.courierId } : {}),
+            },
             select: { pushToken: true },
           });
       const tokens = couriers.map(c => c.pushToken!);
@@ -469,6 +473,21 @@ export class OrderService {
       );
     }
 
+    if (cancelledOrder.courierId && actor.id !== cancelledOrder.courierId) {
+      const courier = await this.prisma.user.findUnique({
+        where: { id: cancelledOrder.courierId },
+        select: { pushToken: true },
+      });
+      if (courier?.pushToken) {
+        await this.notificationsService.sendPushNotification(
+          courier.pushToken,
+          '❌ Заказ отменён',
+          `Заказ #${cancelledOrder.reference} отменён, ехать не нужно`,
+          { orderId: id },
+        );
+      }
+    }
+
     await this.attachProductsToOrderItems([cancelledOrder]);
     return this.formatOrderResponse(cancelledOrder);
   }
@@ -534,8 +553,8 @@ export class OrderService {
       throw new BadRequestException('Курьер не нужен для этого типа заказа');
     }
     const isTaxi = order.type === 'TAXI';
-    // Еду можно взять сразу после принятия рестораном; статус DELIVERING ставит pickupOrder
-    const acceptableStatuses = isTaxi ? ['READY'] : ['ACCEPTED', 'READY'];
+    // Еду можно взять, не дожидаясь ресторана; статус DELIVERING ставит pickupOrder
+    const acceptableStatuses = isTaxi ? ['READY'] : ['PENDING', 'ACCEPTED', 'READY'];
     if (!acceptableStatuses.includes(order.status)) {
       throw new BadRequestException('Order is not ready for delivery');
     }
@@ -707,6 +726,9 @@ export class OrderService {
       id: true,
       name: true,
       phone: true,
+      address: true,
+      lat: true,
+      lng: true,
       owner: { select: { phone: true } },
     } as const;
   }
@@ -810,7 +832,17 @@ export class OrderService {
 
   private formatOrderResponse(order: any) {
     const { user, items, ...rest } = order;
-    const restaurantsMap = new Map<string, { id: string; name: string; phone: string | null }>();
+    const restaurantsMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        phone: string | null;
+        address: string | null;
+        lat: number | null;
+        lng: number | null;
+      }
+    >();
 
     const formattedItems = (items ?? []).map((item: any) => {
       const restaurant = item.product?.restaurant;
@@ -819,6 +851,9 @@ export class OrderService {
           id: restaurant.id,
           name: restaurant.name,
           phone: restaurant.phone || restaurant.owner?.phone || null,
+          address: restaurant.address || null,
+          lat: restaurant.lat ?? null,
+          lng: restaurant.lng ?? null,
         });
       }
       const { product, ...itemRest } = item;

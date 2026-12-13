@@ -21,6 +21,32 @@ export class RevenueService {
     };
   }
 
+  async getRestaurantOwed(ownerId: string) {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { ownerId },
+      select: { id: true },
+    });
+    if (!restaurant) {
+      return { owed: 0, orderCount: 0 };
+    }
+
+    const orders = await this.prisma.order.findMany({
+      where: {
+        type: { in: [...SELF_SERVICE_TYPES] },
+        status: 'DELIVERED',
+        serviceFee: { gt: 0 },
+        serviceFeeSettlementId: null,
+        items: { some: { product: { restaurantId: restaurant.id } } },
+      },
+      select: { serviceFee: true },
+    });
+
+    return {
+      owed: orders.reduce((sum, order) => sum + order.serviceFee, 0),
+      orderCount: orders.length,
+    };
+  }
+
   async getCourierOwed(courierId: string) {
     const agg = await this.prisma.order.aggregate({
       where: this.unsettledCourierWhere(courierId),
