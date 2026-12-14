@@ -7,11 +7,19 @@ import { isRestaurantOpen } from './restaurant-hours.util';
 export class RestaurantService {
   constructor(private prisma: PrismaService) {}
 
-  private withIsOpen<T extends { openTime: string | null; closeTime: string | null }>(
-    restaurant: T,
-  ) {
+  private withIsOpen<
+    T extends {
+      openTime: string | null;
+      closeTime: string | null;
+      ratingSum: number;
+      ratingCount: number;
+    },
+  >(restaurant: T) {
+    const { ratingSum, ratingCount, ...rest } = restaurant;
     return {
-      ...restaurant,
+      ...rest,
+      rating: ratingCount > 0 ? Math.round((ratingSum / ratingCount) * 10) / 10 : null,
+      ratingCount,
       isOpen: isRestaurantOpen(restaurant.openTime, restaurant.closeTime),
     };
   }
@@ -64,10 +72,18 @@ export class RestaurantService {
         _count: { select: { products: true } },
       },
     });
-    return restaurants.map(({ _count, ...restaurant }) => ({
-      ...this.withIsOpen(restaurant),
-      productCount: _count.products,
-    }));
+    return restaurants
+      .map(({ _count, ...restaurant }) => ({
+        ...this.withIsOpen(restaurant),
+        productCount: _count.products,
+      }))
+      .sort((a, b) => {
+        // Без оценок — в конец списка; при равной оценке выше тот, у кого больше оценок
+        if (a.rating == null && b.rating == null) return 0;
+        if (a.rating == null) return 1;
+        if (b.rating == null) return -1;
+        return b.rating - a.rating || b.ratingCount - a.ratingCount;
+      });
   }
 
   async findBySlug(slug: string) {

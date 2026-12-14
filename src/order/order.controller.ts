@@ -24,6 +24,7 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorator/roles.decorator';
 import { UpdateLocationDto } from './dto/update-location.dto';
+import { RateOrderDto } from './dto/rate-order.dto';
 import { Role } from '@prisma/client';
 
 @Controller('orders')
@@ -124,6 +125,14 @@ export class OrderController {
   @UsePipes(new ValidationPipe({ transform: true }))
   update(@Param('id') id: string, @Request() req, @Body() updateOrderDto: UpdateOrderDto) {
     return this.orderService.updateStatus(id, updateOrderDto, req.user);
+  }
+
+  @Post(':id/rate')
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ transform: true }))
+  @HttpCode(HttpStatus.OK)
+  rate(@Param('id') id: string, @Request() req, @Body() dto: RateOrderDto) {
+    return this.orderService.rateOrder(id, req.user.id, dto.rating);
   }
 
   @Post(':id/cancel')

@@ -492,6 +492,46 @@ export class OrderService {
     return this.formatOrderResponse(cancelledOrder);
   }
 
+  async rateOrder(id: string, userId: string, rating: number) {
+    const order = await this.prisma.order.findUnique({
+      where: { id },
+      select: { userId: true, status: true, type: true, rating: true },
+    });
+    if (!order) throw new NotFoundException('Заказ не найден');
+    if (order.userId !== userId) throw new ForbiddenException('Можно оценить только свой заказ');
+    if (order.type === 'TAXI') throw new BadRequestException('Поездки на такси не оцениваются');
+    if (order.status !== 'DELIVERED') throw new BadRequestException('Оценить можно только завершённый заказ');
+    if (order.rating != null) throw new BadRequestException('Заказ уже оценён');
+
+    const restaurantIds = await this.getRestaurantIdsForOrder(id);
+
+    await this.prisma.$transaction(async (tx) => {
+      // rating: null в условии — двойное нажатие не засчитает оценку дважды
+      const { count } = await tx.order.updateMany({
+        where: { id, userId, status: 'DELIVERED', rating: null },
+        data: { rating, ratedAt: new Date() },
+      });
+      if (count === 0) throw new BadRequestException('Заказ уже оценён');
+
+      if (restaurantIds.length > 0) {
+        await tx.restaurant.updateMany({
+          where: { id: { in: restaurantIds } },
+          data: { ratingSum: { increment: rating }, ratingCount: { increment: 1 } },
+        });
+      }
+    });
+
+    const updated = await this.prisma.order.findUniqueOrThrow({
+      where: { id },
+      include: {
+        items: true,
+        courier: { select: { id: true, name: true, phone: true } },
+      },
+    });
+    await this.attachProductsToOrderItems([updated]);
+    return this.formatOrderResponse(updated);
+  }
+
   async deleteOrder(id: string, actor: User) {
     if (actor.role !== Role.ADMIN) {
       throw new ForbiddenException('Only admin can delete orders');

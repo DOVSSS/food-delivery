@@ -69,6 +69,9 @@ model Restaurant {
   lat     Float?
   lng     Float?
 
+  ratingSum   Int @default(0) @map("rating_sum")
+  ratingCount Int @default(0) @map("rating_count")
+
   openTime  String? @map("open_time")
   closeTime String? @map("close_time")
 
@@ -135,6 +138,8 @@ model Order {
   deliveryFee      Int       @default(150) @map("delivery_fee")
   serviceFee       Int       @default(0) @map("service_fee")
   comment          String?
+  rating           Int?
+  ratedAt          DateTime? @map("rated_at")
 
   destinationAddress String? @map("destination_address")
   destinationLat     Float?  @map("destination_lat")
