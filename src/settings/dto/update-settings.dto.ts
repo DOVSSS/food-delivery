@@ -11,6 +11,11 @@ export class UpdateSettingsDto {
   @IsOptional()
   @IsInt()
   @Min(0)
+  intraVillageFee?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
   serviceFee?: number;
 
   @IsOptional()

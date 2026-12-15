@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -35,8 +36,8 @@ export class RestaurantController {
   }
 
   @Get('catalog')
-  findAllCatalog() {
-    return this.restaurantService.findAllCatalog();
+  findAllCatalog(@Query('section') section?: string, @Query('villageId') villageId?: string) {
+    return this.restaurantService.findAllCatalog(section, villageId);
   }
 
   @Get()

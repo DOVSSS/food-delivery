@@ -6,9 +6,10 @@ import { PrismaService } from '../prisma.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { SettingsModule } from '../settings/settings.module';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { VillageModule } from '../village/village.module';
 
 @Module({
-  imports: [NotificationsModule, SettingsModule],
+  imports: [NotificationsModule, SettingsModule, VillageModule],
   controllers: [OrderController],
   providers: [OrderService, PrismaService, RolesGuard],
   exports: [OrderService],

@@ -11,6 +11,7 @@ export class SettingsService {
   private format(settings: {
     id: string;
     deliveryFee: number;
+    intraVillageFee: number;
     serviceFee: number;
     taxiFee: number;
     courierPickupFee: number;
@@ -23,6 +24,7 @@ export class SettingsService {
     return {
       id: settings.id,
       deliveryFee: settings.deliveryFee,
+      intraVillageFee: settings.intraVillageFee,
       serviceFee: settings.serviceFee,
       taxiFee: settings.taxiFee,
       courierPickupFee: settings.courierPickupFee,
@@ -59,6 +61,7 @@ export class SettingsService {
     const data: Prisma.SettingsUpdateInput = {};
 
     if (dto.deliveryFee !== undefined) data.deliveryFee = dto.deliveryFee;
+    if (dto.intraVillageFee !== undefined) data.intraVillageFee = dto.intraVillageFee;
     if (dto.serviceFee !== undefined) data.serviceFee = dto.serviceFee;
     if (dto.taxiFee !== undefined) data.taxiFee = dto.taxiFee;
     if (dto.courierPickupFee !== undefined) data.courierPickupFee = dto.courierPickupFee;
@@ -95,6 +98,7 @@ export class SettingsService {
       create: {
         id: 'default',
         deliveryFee: dto.deliveryFee ?? 150,
+        intraVillageFee: dto.intraVillageFee ?? 200,
         serviceFee: dto.serviceFee ?? 50,
         taxiFee: dto.taxiFee ?? 200,
         courierPickupFee: dto.courierPickupFee ?? 300,

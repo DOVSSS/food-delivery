@@ -1,5 +1,13 @@
 // src/order/order.service.ts
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ForbiddenException,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { Prisma, Role, User } from '@prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
@@ -13,6 +21,7 @@ import {
   RESTAURANT_NEW_ORDER_SOUND,
 } from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
+import { VillageService } from '../village/village.service';
 
 const COURIER_VEHICLE_LABELS: Record<CourierVehicleType, string> = {
   CAR: 'легковая',
@@ -20,13 +29,99 @@ const COURIER_VEHICLE_LABELS: Record<CourierVehicleType, string> = {
   TRUCK: 'бортовая',
 };
 
+/** Сколько заказ ждёт курьеров села ресторана, прежде чем открыться всем. */
+const VILLAGE_DISPATCH_MS = 5 * 60 * 1000;
+const DISPATCH_ESCALATION_INTERVAL_MS = 30 * 1000;
+const ACTIVE_COURIER_STATUSES = ['PENDING', 'ACCEPTED', 'READY'];
+
+type DispatchFields = {
+  dispatchVillageId?: string | null;
+  dispatchExpiresAt?: Date | null;
+};
+
 @Injectable()
-export class OrderService {
+export class OrderService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(OrderService.name);
+  private escalationTimer?: NodeJS.Timeout;
+
   constructor(
     private prisma: PrismaService,
     private notificationsService: NotificationsService,
     private settingsService: SettingsService,
+    private villageService: VillageService,
   ) {}
+
+  onModuleInit() {
+    this.escalationTimer = setInterval(() => {
+      this.escalateVillageDispatch().catch(err =>
+        this.logger.error(`Village dispatch escalation failed: ${err?.message ?? err}`),
+      );
+    }, DISPATCH_ESCALATION_INTERVAL_MS);
+    this.escalationTimer.unref();
+  }
+
+  onModuleDestroy() {
+    if (this.escalationTimer) clearInterval(this.escalationTimer);
+  }
+
+  /** Село, курьерам которого сейчас принадлежит заказ; null — заказ открыт всем. */
+  private activeDispatchVillage(order: DispatchFields, now = new Date()): string | null {
+    if (!order.dispatchVillageId || !order.dispatchExpiresAt) return null;
+    return order.dispatchExpiresAt > now ? order.dispatchVillageId : null;
+  }
+
+  private visibleToCourier(villageId: string | null | undefined, now: Date): Prisma.OrderWhereInput {
+    return {
+      OR: [
+        { dispatchVillageId: null },
+        { dispatchExpiresAt: { lte: now } },
+        ...(villageId ? [{ dispatchVillageId: villageId }] : []),
+      ],
+    };
+  }
+
+  /** Заказы, у которых истекло время села: открываем всем и шлём пуш остальным курьерам. */
+  private async escalateVillageDispatch() {
+    const now = new Date();
+    const due = await this.prisma.order.findMany({
+      where: {
+        dispatchVillageId: { not: null },
+        dispatchEscalated: false,
+        dispatchExpiresAt: { lte: now },
+      },
+      select: { id: true, reference: true, type: true, vehicleType: true, dispatchVillageId: true, courierId: true, status: true },
+      take: 50,
+    });
+
+    for (const order of due) {
+      // Условие в UPDATE: при нескольких репликах пуш уйдёт один раз
+      const { count } = await this.prisma.order.updateMany({
+        where: { id: order.id, dispatchEscalated: false },
+        data: { dispatchEscalated: true },
+      });
+      if (count === 0 || order.courierId || !ACTIVE_COURIER_STATUSES.includes(order.status)) continue;
+
+      const couriers = await this.prisma.user.findMany({
+        where: {
+          role: 'COURIER',
+          pushToken: { not: null },
+          courierVehicle: this.orderVehicleClass(order),
+          OR: [{ villageId: null }, { villageId: { not: order.dispatchVillageId! } }],
+        },
+        select: { pushToken: true },
+      });
+      const tokens = couriers.map(c => c.pushToken!);
+      if (tokens.length > 0) {
+        await this.notificationsService.sendToMany(
+          tokens,
+          '🛍️ Новый заказ!',
+          `Заказ #${order.reference} ждёт курьера`,
+          { orderId: order.id },
+          COURIER_NEW_ORDER_SOUND,
+        );
+      }
+    }
+  }
 
   private isSelfServiceOrderType(type?: string | null) {
     return type === 'PICKUP' || type === 'DINE_IN';
@@ -57,12 +152,18 @@ export class OrderService {
     return { type: 'COURIER', vehicleType: vehicle };
   }
 
-  private async courierPushTokens(vehicle: CourierVehicleType, courierId?: string | null) {
+  private async courierPushTokens(
+    vehicle: CourierVehicleType,
+    courierId?: string | null,
+    villageId?: string | null,
+  ) {
     const couriers = await this.prisma.user.findMany({
       where: {
         role: 'COURIER',
         pushToken: { not: null },
-        ...(courierId ? { id: courierId } : { courierVehicle: vehicle }),
+        ...(courierId
+          ? { id: courierId }
+          : { courierVehicle: vehicle, ...(villageId ? { villageId } : {}) }),
       },
       select: { pushToken: true },
     });
@@ -91,7 +192,6 @@ export class OrderService {
     }
 
     const settings = await this.settingsService.get();
-    const deliveryFee = isSelfService ? 0 : settings.deliveryFee;
     const serviceFee = settings.serviceFee;
 
     const productIds = items.map(item => item.productId);
@@ -132,6 +232,27 @@ export class OrderService {
       };
     });
 
+    const customer = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { villageId: true },
+    });
+    const customerVillageId = customer?.villageId ?? null;
+    // В корзине один ресторан; если через API пришли товары разных — село не определено
+    const restaurantVillages = new Set(products.map(p => p.restaurant?.villageId ?? null));
+    const restaurantVillageId = restaurantVillages.size === 1 ? [...restaurantVillages][0] : null;
+
+    const deliveryFee = isSelfService
+      ? 0
+      : await this.villageService.deliveryFee(customerVillageId, restaurantVillageId);
+
+    let dispatchVillageId: string | null = null;
+    if (!isSelfService && restaurantVillageId) {
+      const villageCouriers = await this.prisma.user.count({
+        where: { role: 'COURIER', villageId: restaurantVillageId, courierVehicle: 'CAR' },
+      });
+      if (villageCouriers > 0) dispatchVillageId = restaurantVillageId;
+    }
+
     const total = subtotal + deliveryFee + serviceFee;
     const reference = generateOrderReference();
 
@@ -147,6 +268,9 @@ export class OrderService {
           deliveryLat,
           deliveryLng,
           comment,
+          customerVillageId,
+          dispatchVillageId,
+          dispatchExpiresAt: dispatchVillageId ? new Date(Date.now() + VILLAGE_DISPATCH_MS) : null,
           userId,
           status: 'PENDING',
           items: { create: orderItems },
@@ -184,7 +308,7 @@ export class OrderService {
     }
 
     if (!isSelfService) {
-      const courierTokens = await this.courierPushTokens('CAR');
+      const courierTokens = await this.courierPushTokens('CAR', null, dispatchVillageId);
       if (courierTokens.length > 0) {
         await this.notificationsService.sendToMany(
           courierTokens,
@@ -392,7 +516,11 @@ export class OrderService {
       // Назначенному курьеру, иначе всем курьерам
       const tokens = isSelfService
         ? []
-        : await this.courierPushTokens(this.orderVehicleClass(order), order.courierId);
+        : await this.courierPushTokens(
+            this.orderVehicleClass(order),
+            order.courierId,
+            this.activeDispatchVillage(order),
+          );
       if (tokens.length > 0) {
         await this.notificationsService.sendToMany(
           tokens,
@@ -431,7 +559,11 @@ export class OrderService {
         );
       }
       // Назначенному курьеру, иначе всем курьерам
-      const tokens = await this.courierPushTokens(this.orderVehicleClass(order), order.courierId);
+      const tokens = await this.courierPushTokens(
+        this.orderVehicleClass(order),
+        order.courierId,
+        this.activeDispatchVillage(order),
+      );
       if (tokens.length > 0) {
         await this.notificationsService.sendToMany(
           tokens,
@@ -470,8 +602,11 @@ export class OrderService {
         {
           courierId: null,
           type: { notIn: ['PICKUP', 'DINE_IN'] },
-          status: { in: ['PENDING', 'ACCEPTED', 'READY'] },
-          AND: [this.ordersForVehicle(this.normalizeCourierVehicle(actor.courierVehicle))],
+          status: { in: ACTIVE_COURIER_STATUSES },
+          AND: [
+            this.ordersForVehicle(this.normalizeCourierVehicle(actor.courierVehicle)),
+            this.visibleToCourier(actor.villageId, new Date()),
+          ],
         },
         { courierId: actor.id },
       ];
@@ -677,7 +812,12 @@ export class OrderService {
     }
   }
 
-  async acceptOrder(orderId: string, courierId: string, courierVehicle?: string | null) {
+  async acceptOrder(
+    orderId: string,
+    courierId: string,
+    courierVehicle?: string | null,
+    courierVillageId?: string | null,
+  ) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { user: { select: { pushToken: true } } },
@@ -688,6 +828,11 @@ export class OrderService {
     }
     if (this.orderVehicleClass(order) !== this.normalizeCourierVehicle(courierVehicle)) {
       throw new BadRequestException('Этот заказ для другого транспорта');
+    }
+    const now = new Date();
+    const dispatchVillage = this.activeDispatchVillage(order, now);
+    if (dispatchVillage && dispatchVillage !== courierVillageId) {
+      throw new BadRequestException('Заказ пока доступен курьерам села ресторана, попробуйте через пару минут');
     }
     const isTaxi = order.type === 'TAXI';
     const isDirect = this.isDirectOrderType(order.type);
@@ -867,6 +1012,7 @@ export class OrderService {
       address: true,
       lat: true,
       lng: true,
+      section: true,
       owner: { select: { phone: true } },
     } as const;
   }
@@ -979,6 +1125,7 @@ export class OrderService {
         address: string | null;
         lat: number | null;
         lng: number | null;
+        section: string;
       }
     >();
 
@@ -992,6 +1139,7 @@ export class OrderService {
           address: restaurant.address || null,
           lat: restaurant.lat ?? null,
           lng: restaurant.lng ?? null,
+          section: restaurant.section ?? 'FOOD',
         });
       }
       const { product, ...itemRest } = item;

@@ -111,7 +111,7 @@ export class OrderController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.COURIER)
   acceptOrder(@Param('id') id: string, @Request() req) {
-    return this.orderService.acceptOrder(id, req.user.id, req.user.courierVehicle);
+    return this.orderService.acceptOrder(id, req.user.id, req.user.courierVehicle, req.user.villageId);
   }
 
   @Patch(':id/pickup')

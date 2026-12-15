@@ -26,6 +26,23 @@ export class UserService {
     });
   }
 
+  async getVillage(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { villageId: true, village: { select: { id: true, name: true } } },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
+  }
+
+  async setVillage(id: string, villageId: string | null) {
+    return this.prisma.user.update({
+      where: { id },
+      data: { villageId },
+      select: { villageId: true, village: { select: { id: true, name: true } } },
+    });
+  }
+
   async create(createUserDto: CreateUserDto) {
     // Проверка на существующего пользователя
     const existingUser = await this.prisma.user.findUnique({

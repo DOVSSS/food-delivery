@@ -1,11 +1,29 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 import { generateSlug } from '../utils/generate-slug';
 import { isRestaurantOpen } from './restaurant-hours.util';
+import { RESTAURANT_SECTIONS, RestaurantSection } from './dto/create-restaurant.dto';
+
+function parseSection(value: unknown): RestaurantSection {
+  if (value === undefined || value === null || value === '') return 'FOOD';
+  if (!RESTAURANT_SECTIONS.includes(value as RestaurantSection)) {
+    throw new BadRequestException(`section must be one of: ${RESTAURANT_SECTIONS.join(', ')}`);
+  }
+  return value as RestaurantSection;
+}
 
 @Injectable()
 export class RestaurantService {
   constructor(private prisma: PrismaService) {}
+
+  /** undefined — не менять; '' / null — убрать село. */
+  private async parseVillageId(value: string | null | undefined) {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    const village = await this.prisma.village.findUnique({ where: { id: value }, select: { id: true } });
+    if (!village) throw new BadRequestException('Село не найдено');
+    return value;
+  }
 
   private withIsOpen<
     T extends {
@@ -32,10 +50,13 @@ export class RestaurantService {
     address?: string;
     lat?: number;
     lng?: number;
+    section?: string;
+    villageId?: string | null;
   }) {
     const slug = generateSlug(data.name);
+    const villageId = await this.parseVillageId(data.villageId);
     const restaurant = await this.prisma.restaurant.create({
-      data: { ...data, slug },
+      data: { ...data, slug, section: parseSection(data.section), villageId: villageId ?? null },
     });
     return this.withIsOpen(restaurant);
   }
@@ -64,10 +85,11 @@ export class RestaurantService {
   }
 
   /** Список для клиента: без вложенного меню, только счётчик блюд. */
-  async findAllCatalog() {
+  /** Без section — FOOD: старые версии приложения не должны видеть магазины красоты в «Еде». */
+  async findAllCatalog(section?: string, villageId?: string) {
     const restaurants = await this.prisma.restaurant.findMany({
       // Владелец удалил аккаунт (onDelete: SetNull) — заказы принимать некому
-      where: { ownerId: { not: null } },
+      where: { ownerId: { not: null }, section: parseSection(section) },
       include: {
         _count: { select: { products: true } },
       },
@@ -78,6 +100,11 @@ export class RestaurantService {
         productCount: _count.products,
       }))
       .sort((a, b) => {
+        if (villageId) {
+          const ownA = a.villageId === villageId ? 0 : 1;
+          const ownB = b.villageId === villageId ? 0 : 1;
+          if (ownA !== ownB) return ownA - ownB;
+        }
         // Без оценок — в конец списка; при равной оценке выше тот, у кого больше оценок
         if (a.rating == null && b.rating == null) return 0;
         if (a.rating == null) return 1;
@@ -121,15 +148,24 @@ export class RestaurantService {
       address?: string;
       lat?: number;
       lng?: number;
+      section?: string;
+      villageId?: string | null;
     },
   ) {
     const existing = await this.prisma.restaurant.findUnique({ where: { id } });
     if (!existing) throw new NotFoundException('Restaurant not found');
     let slug = existing.slug;
     if (data.name) slug = generateSlug(data.name);
+    const section = data.section !== undefined ? parseSection(data.section) : undefined;
+    const villageId = await this.parseVillageId(data.villageId);
     const restaurant = await this.prisma.restaurant.update({
       where: { id },
-      data: { ...data, slug },
+      data: {
+        ...data,
+        slug,
+        ...(section ? { section } : {}),
+        ...(villageId !== undefined ? { villageId } : {}),
+      },
       include: {
         products: {
           include: { category: true },

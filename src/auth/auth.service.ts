@@ -284,6 +284,7 @@ export class AuthService {
     phone: user.phone,
     address: user.address,
     role: user.role,
+    villageId: user.villageId,
   }
 }
 

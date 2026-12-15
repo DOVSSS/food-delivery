@@ -23,12 +23,17 @@ import { UpdateCourierVehicleDto } from './dto/update-courier-vehicle.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorator/roles.decorator';
+import { VillageService } from '../village/village.service';
+import { SetMyVillageDto } from '../village/dto/village.dto';
 
 const admin = [JwtAuthGuard, RolesGuard] as const;
 
 @Controller('users')
 export class UserController {
-  constructor(private readonly userService: UserService) {}
+  constructor(
+    private readonly userService: UserService,
+    private readonly villageService: VillageService,
+  ) {}
 
   @Get('me/courier-vehicle')
   @UseGuards(...admin)
@@ -43,6 +48,29 @@ export class UserController {
   @UsePipes(new ValidationPipe({ transform: true }))
   setCourierVehicle(@Request() req, @Body() dto: UpdateCourierVehicleDto) {
     return this.userService.setCourierVehicle(req.user.id, dto.courierVehicle);
+  }
+
+  @Get('me/village')
+  @UseGuards(JwtAuthGuard)
+  getMyVillage(@Request() req) {
+    return this.userService.getVillage(req.user.id);
+  }
+
+  @Patch('me/village')
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ transform: true }))
+  async setMyVillage(@Request() req, @Body() dto: SetMyVillageDto) {
+    if (dto.villageId) await this.villageService.assertSelectable(dto.villageId);
+    return this.userService.setVillage(req.user.id, dto.villageId);
+  }
+
+  @Patch(':id/village')
+  @UseGuards(...admin)
+  @Roles(Role.ADMIN)
+  @UsePipes(new ValidationPipe({ transform: true }))
+  async setUserVillage(@Param('id') id: string, @Body() dto: SetMyVillageDto) {
+    if (dto.villageId) await this.villageService.findOrThrow(dto.villageId);
+    return this.userService.setVillage(id, dto.villageId);
   }
 
   @Post()
