@@ -9,6 +9,23 @@ import * as argon2 from 'argon2';
 export class UserService {
   constructor(private prisma: PrismaService) {}
 
+  async getCourierVehicle(id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: { courierVehicle: true },
+    });
+    if (!user) throw new NotFoundException('User not found');
+    return user;
+  }
+
+  async setCourierVehicle(id: string, courierVehicle: string) {
+    return this.prisma.user.update({
+      where: { id },
+      data: { courierVehicle },
+      select: { courierVehicle: true },
+    });
+  }
+
   async create(createUserDto: CreateUserDto) {
     // Проверка на существующего пользователя
     const existingUser = await this.prisma.user.findUnique({

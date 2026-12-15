@@ -18,6 +18,16 @@ export class UpdateSettingsDto {
   @Min(0)
   taxiFee?: number;
 
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  courierPickupFee?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  courierTruckFee?: number;
+
   /** Пустая строка или null в PATCH — такси без расписания (круглосуточно). */
   @IsOptional()
   @ValidateIf((_, value) => value !== null && value !== '')

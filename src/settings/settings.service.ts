@@ -13,6 +13,8 @@ export class SettingsService {
     deliveryFee: number;
     serviceFee: number;
     taxiFee: number;
+    courierPickupFee: number;
+    courierTruckFee: number;
     taxiOpenTime?: string | null;
     taxiCloseTime?: string | null;
   }) {
@@ -23,6 +25,8 @@ export class SettingsService {
       deliveryFee: settings.deliveryFee,
       serviceFee: settings.serviceFee,
       taxiFee: settings.taxiFee,
+      courierPickupFee: settings.courierPickupFee,
+      courierTruckFee: settings.courierTruckFee,
       taxiOpenTime,
       taxiCloseTime,
       taxiIsOpen: isRestaurantOpen(taxiOpenTime, taxiCloseTime),
@@ -57,6 +61,8 @@ export class SettingsService {
     if (dto.deliveryFee !== undefined) data.deliveryFee = dto.deliveryFee;
     if (dto.serviceFee !== undefined) data.serviceFee = dto.serviceFee;
     if (dto.taxiFee !== undefined) data.taxiFee = dto.taxiFee;
+    if (dto.courierPickupFee !== undefined) data.courierPickupFee = dto.courierPickupFee;
+    if (dto.courierTruckFee !== undefined) data.courierTruckFee = dto.courierTruckFee;
     if (dto.taxiOpenTime !== undefined) data.taxiOpenTime = hours.open;
     if (dto.taxiCloseTime !== undefined) data.taxiCloseTime = hours.close;
 
@@ -91,6 +97,8 @@ export class SettingsService {
         deliveryFee: dto.deliveryFee ?? 150,
         serviceFee: dto.serviceFee ?? 50,
         taxiFee: dto.taxiFee ?? 200,
+        courierPickupFee: dto.courierPickupFee ?? 300,
+        courierTruckFee: dto.courierTruckFee ?? 500,
         taxiOpenTime: dto.taxiOpenTime !== undefined ? hours.open : null,
         taxiCloseTime: dto.taxiCloseTime !== undefined ? hours.close : null,
       },

@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma.service';
 import { Prisma, Role, User } from '@prisma/client';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { CreateTaxiOrderDto } from './dto/create-taxi-order.dto';
+import { CreateCourierOrderDto, CourierVehicleType } from './dto/create-courier-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { generateOrderReference } from '../utils/generate-reference';
 import {
@@ -12,6 +13,12 @@ import {
   RESTAURANT_NEW_ORDER_SOUND,
 } from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
+
+const COURIER_VEHICLE_LABELS: Record<CourierVehicleType, string> = {
+  CAR: 'легковая',
+  PICKUP: 'пикап',
+  TRUCK: 'бортовая',
+};
 
 @Injectable()
 export class OrderService {
@@ -23,6 +30,48 @@ export class OrderService {
 
   private isSelfServiceOrderType(type?: string | null) {
     return type === 'PICKUP' || type === 'DINE_IN';
+  }
+
+  /** Какому транспорту положен заказ: пикап/бортовая — только свои вызовы, остальное — легковой. */
+  private orderVehicleClass(order: { type?: string | null; vehicleType?: string | null }): CourierVehicleType {
+    if (order.type === 'COURIER' && (order.vehicleType === 'PICKUP' || order.vehicleType === 'TRUCK')) {
+      return order.vehicleType;
+    }
+    return 'CAR';
+  }
+
+  private normalizeCourierVehicle(value?: string | null): CourierVehicleType {
+    return value === 'PICKUP' || value === 'TRUCK' ? value : 'CAR';
+  }
+
+  private ordersForVehicle(vehicle: CourierVehicleType): Prisma.OrderWhereInput {
+    if (vehicle === 'CAR') {
+      return {
+        OR: [
+          { type: { not: 'COURIER' } },
+          { vehicleType: null },
+          { vehicleType: { notIn: ['PICKUP', 'TRUCK'] } },
+        ],
+      };
+    }
+    return { type: 'COURIER', vehicleType: vehicle };
+  }
+
+  private async courierPushTokens(vehicle: CourierVehicleType, courierId?: string | null) {
+    const couriers = await this.prisma.user.findMany({
+      where: {
+        role: 'COURIER',
+        pushToken: { not: null },
+        ...(courierId ? { id: courierId } : { courierVehicle: vehicle }),
+      },
+      select: { pushToken: true },
+    });
+    return couriers.map(c => c.pushToken!);
+  }
+
+  /** Такси и вызов курьера: без ресторана, курьер берёт сразу из READY. */
+  private isDirectOrderType(type?: string | null) {
+    return type === 'TAXI' || type === 'COURIER';
   }
 
   async create(userId: string, createOrderDto: CreateOrderDto) {
@@ -135,11 +184,7 @@ export class OrderService {
     }
 
     if (!isSelfService) {
-      const couriers = await this.prisma.user.findMany({
-        where: { role: 'COURIER', pushToken: { not: null } },
-        select: { pushToken: true },
-      });
-      const courierTokens = couriers.map(c => c.pushToken!);
+      const courierTokens = await this.courierPushTokens('CAR');
       if (courierTokens.length > 0) {
         await this.notificationsService.sendToMany(
           courierTokens,
@@ -210,11 +255,7 @@ export class OrderService {
       include: { items: true },
     });
 
-    const couriers = await this.prisma.user.findMany({
-      where: { role: 'COURIER', pushToken: { not: null } },
-      select: { pushToken: true },
-    });
-    const courierTokens = couriers.map(c => c.pushToken!);
+    const courierTokens = await this.courierPushTokens('CAR');
     if (courierTokens.length > 0) {
       await this.notificationsService.sendToMany(
         courierTokens,
@@ -245,6 +286,73 @@ export class OrderService {
       subtotal: 0,
       deliveryFee,
       serviceFee,
+    };
+  }
+
+  /**
+   * Вызов курьера: по селу — цена по типу машины (легковая = taxiFee),
+   * за село — договорная с курьером (total = 0, outOfVillage = true).
+   */
+  async createCourier(userId: string, dto: CreateCourierOrderDto) {
+    const settings = await this.settingsService.get();
+    const { vehicleType, outOfVillage, deliveryAddress, destinationAddress, comment, deliveryLat, deliveryLng } = dto;
+
+    if (!deliveryAddress?.trim()) {
+      throw new BadRequestException('Укажите, откуда забрать');
+    }
+    if (!destinationAddress?.trim()) {
+      throw new BadRequestException('Укажите, куда доставить');
+    }
+    if (!comment?.trim()) {
+      throw new BadRequestException('Опишите, что нужно перевезти');
+    }
+
+    const villageFee: Record<CourierVehicleType, number> = {
+      CAR: settings.taxiFee,
+      PICKUP: settings.courierPickupFee,
+      TRUCK: settings.courierTruckFee,
+    };
+    const deliveryFee = outOfVillage ? 0 : villageFee[vehicleType];
+    const reference = generateOrderReference();
+
+    const order = await this.prisma.order.create({
+      data: {
+        reference,
+        type: 'COURIER',
+        status: 'READY',
+        total: deliveryFee,
+        deliveryFee,
+        serviceFee: 0,
+        vehicleType,
+        outOfVillage,
+        deliveryAddress: deliveryAddress.trim(),
+        deliveryLat,
+        deliveryLng,
+        destinationAddress: destinationAddress.trim(),
+        comment: comment.trim(),
+        userId,
+      },
+      include: { items: true },
+    });
+
+    const courierTokens = await this.courierPushTokens(vehicleType);
+    if (courierTokens.length > 0) {
+      await this.notificationsService.sendToMany(
+        courierTokens,
+        `📦 Вызов курьера · ${COURIER_VEHICLE_LABELS[vehicleType]}`,
+        outOfVillage
+          ? `Заказ #${reference} за село — цена договорная`
+          : `Заказ #${reference} ожидает курьера`,
+        { orderId: order.id },
+        COURIER_NEW_ORDER_SOUND,
+      );
+    }
+
+    return {
+      ...this.formatOrderResponse(order),
+      subtotal: 0,
+      deliveryFee,
+      serviceFee: 0,
     };
   }
 
@@ -282,17 +390,9 @@ export class OrderService {
         );
       }
       // Назначенному курьеру, иначе всем курьерам
-      const couriers = isSelfService
+      const tokens = isSelfService
         ? []
-        : await this.prisma.user.findMany({
-            where: {
-              role: 'COURIER',
-              pushToken: { not: null },
-              ...(order.courierId ? { id: order.courierId } : {}),
-            },
-            select: { pushToken: true },
-          });
-      const tokens = couriers.map(c => c.pushToken!);
+        : await this.courierPushTokens(this.orderVehicleClass(order), order.courierId);
       if (tokens.length > 0) {
         await this.notificationsService.sendToMany(
           tokens,
@@ -331,15 +431,7 @@ export class OrderService {
         );
       }
       // Назначенному курьеру, иначе всем курьерам
-      const couriers = await this.prisma.user.findMany({
-        where: {
-          role: 'COURIER',
-          pushToken: { not: null },
-          ...(order.courierId ? { id: order.courierId } : {}),
-        },
-        select: { pushToken: true },
-      });
-      const tokens = couriers.map(c => c.pushToken!);
+      const tokens = await this.courierPushTokens(this.orderVehicleClass(order), order.courierId);
       if (tokens.length > 0) {
         await this.notificationsService.sendToMany(
           tokens,
@@ -379,6 +471,7 @@ export class OrderService {
           courierId: null,
           type: { notIn: ['PICKUP', 'DINE_IN'] },
           status: { in: ['PENDING', 'ACCEPTED', 'READY'] },
+          AND: [this.ordersForVehicle(this.normalizeCourierVehicle(actor.courierVehicle))],
         },
         { courierId: actor.id },
       ];
@@ -500,6 +593,7 @@ export class OrderService {
     if (!order) throw new NotFoundException('Заказ не найден');
     if (order.userId !== userId) throw new ForbiddenException('Можно оценить только свой заказ');
     if (order.type === 'TAXI') throw new BadRequestException('Поездки на такси не оцениваются');
+    if (order.type === 'COURIER') throw new BadRequestException('Вызов курьера не оценивается');
     if (order.status !== 'DELIVERED') throw new BadRequestException('Оценить можно только завершённый заказ');
     if (order.rating != null) throw new BadRequestException('Заказ уже оценён');
 
@@ -583,7 +677,7 @@ export class OrderService {
     }
   }
 
-  async acceptOrder(orderId: string, courierId: string) {
+  async acceptOrder(orderId: string, courierId: string, courierVehicle?: string | null) {
     const order = await this.prisma.order.findUnique({
       where: { id: orderId },
       include: { user: { select: { pushToken: true } } },
@@ -592,9 +686,13 @@ export class OrderService {
     if (this.isSelfServiceOrderType(order.type)) {
       throw new BadRequestException('Курьер не нужен для этого типа заказа');
     }
+    if (this.orderVehicleClass(order) !== this.normalizeCourierVehicle(courierVehicle)) {
+      throw new BadRequestException('Этот заказ для другого транспорта');
+    }
     const isTaxi = order.type === 'TAXI';
+    const isDirect = this.isDirectOrderType(order.type);
     // Еду можно взять, не дожидаясь ресторана; статус DELIVERING ставит pickupOrder
-    const acceptableStatuses = isTaxi ? ['READY'] : ['PENDING', 'ACCEPTED', 'READY'];
+    const acceptableStatuses = isDirect ? ['READY'] : ['PENDING', 'ACCEPTED', 'READY'];
     if (!acceptableStatuses.includes(order.status)) {
       throw new BadRequestException('Order is not ready for delivery');
     }
@@ -609,7 +707,7 @@ export class OrderService {
         status: { in: acceptableStatuses },
         courierId: null,
       },
-      data: isTaxi
+      data: isDirect
         ? { courierId, status: 'DELIVERING', deliveryTime: new Date() }
         : { courierId },
     });
@@ -630,8 +728,8 @@ export class OrderService {
     if (updated.user?.pushToken) {
       await this.notificationsService.sendPushNotification(
         updated.user.pushToken,
-        isTaxi ? '🚕 Курьер в пути!' : '🚴 Курьер назначен',
-        isTaxi
+        isTaxi ? '🚕 Курьер в пути!' : isDirect ? '📦 Курьер принял вызов' : '🚴 Курьер назначен',
+        isDirect
           ? `Курьер выехал по заказу #${order.reference}`
           : `Курьер едет в ресторан за вашим заказом #${order.reference}`,
         { orderId },
@@ -826,7 +924,7 @@ export class OrderService {
       }
       if (actor.role !== Role.RESTAURANT) {
         throw new BadRequestException(
-          order.type === 'TAXI'
+          this.isDirectOrderType(order.type)
             ? 'Курьер уже принял заказ, отменить его нельзя'
             : 'Ресторан уже принял заказ, отменить его нельзя',
         );
@@ -834,7 +932,7 @@ export class OrderService {
     }
 
     if (actor.role === Role.RESTAURANT) {
-      if (order.type === 'TAXI') {
+      if (this.isDirectOrderType(order.type)) {
         throw new ForbiddenException('Restaurant cannot manage taxi orders');
       }
       const restaurantIds = await this.getRestaurantIdsForOrder(order.id);
@@ -864,7 +962,7 @@ export class OrderService {
   }
 
   private customerCanCancel(order: { status: string; courierId: string | null; type?: string }) {
-    if (order.type === 'TAXI') {
+    if (this.isDirectOrderType(order.type)) {
       return ['PENDING', 'READY'].includes(order.status) && !order.courierId;
     }
     return order.status === 'PENDING';

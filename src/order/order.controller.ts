@@ -19,6 +19,7 @@ import {
 import { OrderService } from './order.service';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { CreateTaxiOrderDto } from './dto/create-taxi-order.dto';
+import { CreateCourierOrderDto } from './dto/create-courier-order.dto';
 import { UpdateOrderDto } from './dto/update-order.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -45,6 +46,14 @@ export class OrderController {
   @HttpCode(HttpStatus.CREATED)
   createTaxi(@Request() req, @Body() dto: CreateTaxiOrderDto) {
     return this.orderService.createTaxi(req.user.id, dto);
+  }
+
+  @Post('courier')
+  @UseGuards(JwtAuthGuard)
+  @UsePipes(new ValidationPipe({ transform: true }))
+  @HttpCode(HttpStatus.CREATED)
+  createCourier(@Request() req, @Body() dto: CreateCourierOrderDto) {
+    return this.orderService.createCourier(req.user.id, dto);
   }
 
   @Get()
@@ -102,7 +111,7 @@ export class OrderController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(Role.COURIER)
   acceptOrder(@Param('id') id: string, @Request() req) {
-    return this.orderService.acceptOrder(id, req.user.id);
+    return this.orderService.acceptOrder(id, req.user.id, req.user.courierVehicle);
   }
 
   @Patch(':id/pickup')

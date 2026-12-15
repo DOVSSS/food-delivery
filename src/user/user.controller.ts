@@ -19,6 +19,7 @@ import { Role } from '@prisma/client';
 import { UserService } from './user.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
+import { UpdateCourierVehicleDto } from './dto/update-courier-vehicle.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorator/roles.decorator';
@@ -28,6 +29,21 @@ const admin = [JwtAuthGuard, RolesGuard] as const;
 @Controller('users')
 export class UserController {
   constructor(private readonly userService: UserService) {}
+
+  @Get('me/courier-vehicle')
+  @UseGuards(...admin)
+  @Roles(Role.COURIER)
+  getCourierVehicle(@Request() req) {
+    return this.userService.getCourierVehicle(req.user.id);
+  }
+
+  @Patch('me/courier-vehicle')
+  @UseGuards(...admin)
+  @Roles(Role.COURIER)
+  @UsePipes(new ValidationPipe({ transform: true }))
+  setCourierVehicle(@Request() req, @Body() dto: UpdateCourierVehicleDto) {
+    return this.userService.setCourierVehicle(req.user.id, dto.courierVehicle);
+  }
 
   @Post()
   @UseGuards(...admin)

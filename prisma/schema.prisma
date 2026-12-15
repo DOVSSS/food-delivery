@@ -28,6 +28,8 @@ model User {
   address       String  @default("")
   pushToken     String? @map("push_token")
   role       Role    @default(USER)
+  /// Транспорт курьера: CAR | PICKUP | TRUCK — какие заказы ему показывать.
+  courierVehicle String @default("CAR") @map("courier_vehicle")
 
   orders                  Order[]                @relation("CustomerOrders")
   courierOrders           Order[]                @relation("CourierOrders")
@@ -145,6 +147,9 @@ model Order {
   destinationLat     Float?  @map("destination_lat")
   destinationLng     Float?  @map("destination_lng")
 
+  vehicleType  String? @map("vehicle_type")
+  outOfVillage Boolean @default(false) @map("out_of_village")
+
   userId String?
   user   User?   @relation("CustomerOrders", fields: [userId], references: [id])
 
@@ -192,6 +197,8 @@ model Settings {
   deliveryFee  Int @default(150) @map("delivery_fee")
   serviceFee   Int @default(50) @map("service_fee")
   taxiFee      Int @default(200) @map("taxi_fee")
+  courierPickupFee Int @default(300) @map("courier_pickup_fee")
+  courierTruckFee  Int @default(500) @map("courier_truck_fee")
   taxiOpenTime  String? @map("taxi_open_time")
   taxiCloseTime String? @map("taxi_close_time")
 
