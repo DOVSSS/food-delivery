@@ -325,7 +325,7 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Taxi: skip restaurant flow — order is created as READY so couriers can accept immediately.
-   * Price is settings.taxiFee only — food deliveryFee and serviceFee do not apply.
+   * Price is settings.taxiFee + serviceFee (клиенту показывается одной суммой).
    */
   async createTaxi(userId: string, dto: CreateTaxiOrderDto) {
     const settings = await this.settingsService.get();
@@ -355,8 +355,8 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
     }
 
     const deliveryFee = settings.taxiFee;
-    const serviceFee = 0;
-    const total = deliveryFee;
+    const serviceFee = settings.serviceFee;
+    const total = deliveryFee + serviceFee;
     const reference = generateOrderReference();
 
     const order = await this.prisma.order.create({
@@ -414,8 +414,8 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Вызов курьера: по селу — цена по типу машины (легковая = taxiFee),
-   * за село — договорная с курьером (total = 0, outOfVillage = true).
+   * Вызов курьера: по селу — цена по типу машины (легковая = taxiFee) + сервисный сбор,
+   * за село — договорная с курьером (total = 0, outOfVillage = true), сбор курьер всё равно должен.
    */
   async createCourier(userId: string, dto: CreateCourierOrderDto) {
     const settings = await this.settingsService.get();
@@ -437,6 +437,8 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
       TRUCK: settings.courierTruckFee,
     };
     const deliveryFee = outOfVillage ? 0 : villageFee[vehicleType];
+    const serviceFee = settings.serviceFee;
+    const total = outOfVillage ? 0 : deliveryFee + serviceFee;
     const reference = generateOrderReference();
 
     const order = await this.prisma.order.create({
@@ -444,9 +446,9 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
         reference,
         type: 'COURIER',
         status: 'READY',
-        total: deliveryFee,
+        total,
         deliveryFee,
-        serviceFee: 0,
+        serviceFee,
         vehicleType,
         outOfVillage,
         deliveryAddress: deliveryAddress.trim(),
@@ -476,7 +478,7 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
       ...this.formatOrderResponse(order),
       subtotal: 0,
       deliveryFee,
-      serviceFee: 0,
+      serviceFee,
     };
   }
 
