@@ -16,6 +16,7 @@ import { LegalController } from './legal/legal.controller';
 import { RevenueModule } from './revenue/revenue.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { VillageModule } from './village/village.module';
+import { ContestModule } from './contest/contest.module';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { VillageModule } from './village/village.module';
      RevenueModule,
      NotificationsModule,
      VillageModule,
+     ContestModule,
   ],
   controllers: [AppController, LegalController],
   providers: [AppService, PrismaService],

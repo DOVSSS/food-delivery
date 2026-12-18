@@ -225,6 +225,9 @@ model Settings {
   courierTruckFee  Int @default(500) @map("courier_truck_fee")
   taxiOpenTime  String? @map("taxi_open_time")
   taxiCloseTime String? @map("taxi_close_time")
+  /// Картинка баннера конкурса; null — баннер рисуется в приложении.
+  contestBannerPath String? @map("contest_banner_path")
+  contestEnabled    Boolean @default(true) @map("contest_enabled")
 
   @@map("settings")
 }

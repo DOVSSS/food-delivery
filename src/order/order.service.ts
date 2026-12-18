@@ -22,6 +22,7 @@ import {
 } from '../notifications/notifications.service';
 import { SettingsService } from '../settings/settings.service';
 import { VillageService } from '../village/village.service';
+import { ContestService } from '../contest/contest.service';
 
 const COURIER_VEHICLE_LABELS: Record<CourierVehicleType, string> = {
   CAR: 'легковая',
@@ -49,6 +50,7 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
     private notificationsService: NotificationsService,
     private settingsService: SettingsService,
     private villageService: VillageService,
+    private contestService: ContestService,
   ) {}
 
   onModuleInit() {
@@ -575,6 +577,10 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
           COURIER_NEW_ORDER_SOUND,
         );
       }
+    }
+
+    if (updateOrderDto.status === 'DELIVERED') {
+      await this.contestService.onOrderDelivered(updatedOrder);
     }
 
     await this.attachProductsToOrderItems([updatedOrder]);
