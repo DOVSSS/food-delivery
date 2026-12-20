@@ -999,6 +999,7 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
           ...(options?.userPushToken ? { pushToken: true } : {}),
         },
       },
+      courier: { select: { id: true, name: true, phone: true } },
       items: {
         include: {
           product: {
@@ -1123,7 +1124,7 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
   }
 
   private formatOrderResponse(order: any) {
-    const { user, items, ...rest } = order;
+    const { user, items, courier, ...rest } = order;
     const restaurantsMap = new Map<
       string,
       {
@@ -1163,6 +1164,7 @@ export class OrderService implements OnModuleInit, OnModuleDestroy {
       items: formattedItems,
       restaurants: [...restaurantsMap.values()],
       user: user ? { id: user.id, name: user.name, email: user.email, phone: user.phone, address: user.address } : null,
+      courier: courier ? { id: courier.id, name: courier.name, phone: courier.phone } : null,
       total: order.total,
     };
   }
