@@ -18,6 +18,8 @@ export class SettingsService {
     courierTruckFee: number;
     taxiOpenTime?: string | null;
     taxiCloseTime?: string | null;
+    minIosVersion?: string;
+    minAndroidVersion?: string;
   }) {
     const taxiOpenTime = settings.taxiOpenTime ?? null;
     const taxiCloseTime = settings.taxiCloseTime ?? null;
@@ -32,6 +34,8 @@ export class SettingsService {
       taxiOpenTime,
       taxiCloseTime,
       taxiIsOpen: isRestaurantOpen(taxiOpenTime, taxiCloseTime),
+      minIosVersion: settings.minIosVersion ?? '1.0.0',
+      minAndroidVersion: settings.minAndroidVersion ?? '1.0.0',
     };
   }
 
@@ -68,6 +72,8 @@ export class SettingsService {
     if (dto.courierTruckFee !== undefined) data.courierTruckFee = dto.courierTruckFee;
     if (dto.taxiOpenTime !== undefined) data.taxiOpenTime = hours.open;
     if (dto.taxiCloseTime !== undefined) data.taxiCloseTime = hours.close;
+    if (dto.minIosVersion !== undefined) data.minIosVersion = dto.minIosVersion;
+    if (dto.minAndroidVersion !== undefined) data.minAndroidVersion = dto.minAndroidVersion;
 
     return data;
   }
@@ -105,6 +111,8 @@ export class SettingsService {
         courierTruckFee: dto.courierTruckFee ?? 500,
         taxiOpenTime: dto.taxiOpenTime !== undefined ? hours.open : null,
         taxiCloseTime: dto.taxiCloseTime !== undefined ? hours.close : null,
+        minIosVersion: dto.minIosVersion ?? '1.0.0',
+        minAndroidVersion: dto.minAndroidVersion ?? '1.0.0',
       },
       update: data,
     });
@@ -114,5 +122,15 @@ export class SettingsService {
   async isTaxiOpen(now = new Date()) {
     const settings = await this.get();
     return isRestaurantOpen(settings.taxiOpenTime, settings.taxiCloseTime, now);
+  }
+
+  async getAppVersion() {
+    const settings = await this.get();
+    return {
+      minIosVersion: settings.minIosVersion,
+      minAndroidVersion: settings.minAndroidVersion,
+      iosStoreUrl: 'https://apps.apple.com/us/app/dzu/id6793251982?l=ru',
+      androidStoreUrl: 'https://play.google.com/store/apps/details?id=com.butu.frontend',
+    };
   }
 }

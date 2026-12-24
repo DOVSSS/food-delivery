@@ -1,6 +1,7 @@
 import { IsInt, IsOptional, IsString, Matches, Min, ValidateIf } from 'class-validator';
 
 const TIME_HH_MM = /^([01]\d|2[0-3]):([0-5]\d)$/;
+const APP_VERSION = /^\d+\.\d+(\.\d+)?$/;
 
 export class UpdateSettingsDto {
   @IsOptional()
@@ -45,4 +46,14 @@ export class UpdateSettingsDto {
   @IsString()
   @Matches(TIME_HH_MM, { message: 'taxiCloseTime must be in HH:mm format' })
   taxiCloseTime?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Matches(APP_VERSION, { message: 'minIosVersion must be like 1.0.1' })
+  minIosVersion?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(APP_VERSION, { message: 'minAndroidVersion must be like 1.0.1' })
+  minAndroidVersion?: string;
 }

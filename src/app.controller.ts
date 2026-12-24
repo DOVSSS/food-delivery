@@ -1,9 +1,13 @@
 import { Controller, Get } from '@nestjs/common';
 import { AppService } from './app.service';
+import { SettingsService } from './settings/settings.service';
 
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
+  constructor(
+    private readonly appService: AppService,
+    private readonly settingsService: SettingsService,
+  ) {}
 
   @Get()
   getHello(): string {
@@ -13,5 +17,10 @@ export class AppController {
   @Get('health')
   health(): { ok: true; ts: string } {
     return { ok: true, ts: new Date().toISOString() };
+  }
+
+  @Get('app-version')
+  getAppVersion() {
+    return this.settingsService.getAppVersion();
   }
 }

@@ -228,6 +228,9 @@ model Settings {
   /// Картинка баннера конкурса; null — баннер рисуется в приложении.
   contestBannerPath String? @map("contest_banner_path")
   contestEnabled    Boolean @default(true) @map("contest_enabled")
+  /// Минимальная версия клиентского приложения. Ниже — экран «обновите приложение».
+  minIosVersion     String  @default("1.0.0") @map("min_ios_version")
+  minAndroidVersion String  @default("1.0.0") @map("min_android_version")
 
   @@map("settings")
 }
